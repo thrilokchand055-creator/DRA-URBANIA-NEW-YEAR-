@@ -49,7 +49,6 @@ div.stButton>button[kind="primary"] {background:linear-gradient(180deg,#f6e2a0,#
 .check {width:84px; height:84px; margin:10px auto; border-radius:50%; background:#3ecf71; color:#fff; font-size:3rem; line-height:84px; text-align:center; animation:pop .5s ease-out;}
 @keyframes pop {0%{transform:scale(0)} 80%{transform:scale(1.15)} 100%{transform:scale(1)}}
 @media (prefers-reduced-motion: reduce){.fw i,.check{animation:none}}
-
 /* ---- readability fixes: force light text on dark widgets ---- */
 .stApp, [data-testid="stAppViewContainer"] {color:#ffffff;}
 [data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li, [data-testid="stWidgetLabel"] p,
@@ -70,7 +69,10 @@ input::placeholder, textarea::placeholder {color:#8fa0d0 !important; -webkit-tex
 div.stButton>button:not([kind="primary"]), div.stDownloadButton>button {background:#0F1D45 !important; color:#f6e2a0 !important;}
 div.stButton>button[kind="primary"] p {color:#0b1a45 !important;}
 [data-testid="stNumberInput"] button {background:#0F1D45 !important; color:#ffffff !important;}
+[data-testid="stAlert"] {background:#0F1D45 !important; border:1px solid #D4AF37; border-radius:14px;}
 [data-testid="stAlert"] * {color:#ffffff !important;}
+.note {background:rgba(212,175,55,.14); border:1px solid #D4AF37; border-radius:14px; padding:12px 14px; color:#ffffff !important; margin:10px 0;}
+.err {background:rgba(255,82,82,.18); border:1px solid #ff5252; border-radius:14px; padding:12px 14px; color:#ffffff !important; margin:10px 0;}
 [data-testid="stTabs"] button p {color:#f6e2a0 !important;}
 [data-testid="stDataFrame"] {background:#fff; border-radius:12px;}
 .paybtn, .paybtn:visited {color:#0b1a45 !important;}
