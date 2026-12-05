@@ -5,6 +5,7 @@ from pathlib import Path
 import streamlit as st
 
 import database as db
+import notify
 import payment as pay
 import theme
 
@@ -190,6 +191,8 @@ elif S.step == 4:
             ok, res = False, str(e)
         S.busy = False
         if ok:
+            if D["paid"] == "yes":
+                notify.notify_paid(res, D, D["shot"].getvalue() if D.get("shot") else None)
             S.done = {"no": res, "block": D["block"], "wing": D["wing"], "house": D["house"], "paid": D["paid"]}
             st.rerun()
         else:

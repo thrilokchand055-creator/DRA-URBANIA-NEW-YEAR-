@@ -38,3 +38,9 @@ Resident selects **Paid** (UTR required, screenshot optional) → status *Pendin
 
 ## Admin 'All Data' tab
 Shows every row of registrations, payment_logs, apartments and audit_logs live from Supabase, with CSV/Excel export and payment screenshots. Screenshots upload from the Paid option in step 2 and are stored in the private bucket.
+
+## Telegram alerts
+1. Telegram → @BotFather → /newbot → copy the token.
+2. Add the bot to your committee group (or message it), then open `https://api.telegram.org/bot<TOKEN>/getUpdates` to read the `chat.id`.
+3. Put `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in the **resident app's** secrets.
+When a resident submits with **Paid** selected, the group gets the registration number, flat, UTR, dinner details and the screenshot. Alerts are best-effort: if Telegram is down, the registration is still saved.
