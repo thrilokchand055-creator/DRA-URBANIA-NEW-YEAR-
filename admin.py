@@ -1,5 +1,6 @@
 """Password-protected admin dashboard. Entry point: admin_app.py"""
 import io
+import json
 import time
 
 import pandas as pd
@@ -34,7 +35,19 @@ def _kpi(col, label, value):
     col.markdown(f'<div class="kpi"><b>{value}</b><span>{label}</span></div>', unsafe_allow_html=True)
 
 
+def _clean(df):
+    """Make a dataframe safe for Excel: no timezone-aware datetimes, no dict/list cells."""
+    df = df.copy()
+    for c in df.columns:
+        if pd.api.types.is_datetime64_any_dtype(df[c]) and getattr(df[c].dt, "tz", None) is not None:
+            df[c] = df[c].dt.tz_convert("Asia/Kolkata").dt.tz_localize(None)
+        elif df[c].dtype == object:
+            df[c] = df[c].map(lambda x: json.dumps(x, default=str) if isinstance(x, (dict, list)) else x)
+    return df
+
+
 def _export(df, name):
+    df = _clean(df)
     c1, c2 = st.columns(2)
     c1.download_button("⬇ CSV", df.to_csv(index=False).encode(), f"{name}.csv", "text/csv")
     buf = io.BytesIO()
@@ -144,16 +157,13 @@ def render():
             if can_edit:
                 with st.expander("✏️ Edit dinner details"):
                     dn = st.checkbox("Attending dinner", bool(reg["dinner_attending"]))
-                    fo = st.selectbox("Food", ["Vegetarian", "Non-Vegetarian", "Both"],
-                                      index=["Vegetarian", "Non-Vegetarian", "Both"].index(reg["food_preference"]) if reg["food_preference"] else 0)
                     vg = st.number_input("Veg members", 0, 100, int(reg["vegetarian_count"]))
                     nv = st.number_input("Non-veg members", 0, 100, int(reg["non_vegetarian_count"]))
                     if st.button("Save changes"):
                         if dn and vg + nv < 1:
                             st.error("Need at least 1 member.")
-                        elif dn and fo == "Vegetarian" and nv: st.error("Vegetarian family cannot have non-veg members.")
-                        elif dn and fo == "Non-Vegetarian" and vg: st.error("Non-veg family cannot have veg members.")
                         else:
+                            fo = "Both" if (vg and nv) else ("Vegetarian" if vg else "Non-Vegetarian")
                             ch = ({"dinner_attending": True, "food_preference": fo, "vegetarian_count": vg,
                                    "non_vegetarian_count": nv, "dinner_member_count": vg + nv} if dn else
                                   {"dinner_attending": False, "food_preference": None, "vegetarian_count": 0,
