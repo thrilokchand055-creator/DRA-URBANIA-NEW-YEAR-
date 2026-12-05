@@ -82,6 +82,14 @@ def submit_registration(d: dict) -> tuple[bool, str]:
 
 # ---------- admin auth ----------
 def verify_admin(username: str, password: str):
+    # Option A: admin login stored in Streamlit Secrets (simplest)
+    su = st.secrets.get("ADMIN_USERNAME", "")
+    sp = st.secrets.get("ADMIN_PASSWORD", "")
+    if su and sp and hmac.compare_digest(username.strip().encode(), su.encode()) \
+            and hmac.compare_digest(password.encode(), sp.encode()):
+        return {"username": su, "role": "superadmin"}
+
+    # Option B: admin_users table with a hashed password
     rows = client().table("admin_users").select("*").eq("username", username.strip()).eq("is_active", True).limit(1).execute().data
     if not rows:
         return None
