@@ -1,5 +1,4 @@
 """Resident registration app (public). The admin dashboard is a separate app: admin_app.py"""
-import re
 from pathlib import Path
 
 import streamlit as st
@@ -25,10 +24,24 @@ def go(n):
     st.rerun()
 
 
+def note(text):
+    st.markdown(f'<div class="note">{text}</div>', unsafe_allow_html=True)
+
+
+def err(text):
+    st.markdown(f'<div class="err">⚠️ {text}</div>', unsafe_allow_html=True)
+
+
 def progress(cur):
     html = "".join(f'<div class="{"done" if i < cur else "on" if i == cur else ""}">{i + 1}. {l}</div>'
                    for i, l in enumerate(LABELS))
     st.markdown(f'<div class="steps">{html}</div>', unsafe_allow_html=True)
+
+
+def food_label(veg, nonveg):
+    if veg and nonveg:
+        return "Both"
+    return "Vegetarian" if veg else "Non-Vegetarian"
 
 
 # ---------------- success ----------------
@@ -42,7 +55,7 @@ if S.done:
       <div class="price" style="font-size:2.2rem">{r["no"]}</div><p>Flat {r["block"]}-{r["wing"]}-{r["house"]}</p>{badge}</div>''',
                 unsafe_allow_html=True)
     if r["paid"] == "no":
-        st.info("Please pay ₹500 by GPay/UPI and share the UTR with the committee so it can be recorded.")
+        note("Please pay ₹500 by GPay/UPI and send the payment screenshot to the committee so it can be recorded.")
     st.caption("Please save your registration number. Happy New Year 2027! 🎆")
     st.stop()
 
@@ -72,7 +85,7 @@ if S.step == 1:
     taken = db.registered_flats()
     apts = apts[[(b, w, h) not in taken for b, w, h in zip(apts.block, apts.wing, apts.house_number)]]
     if apts.empty:
-        st.warning("All flats are registered or the apartment list is empty.")
+        note("All flats are registered or the apartment list is empty.")
         st.stop()
     blocks = sorted(apts.block.unique())
     block = st.selectbox("Block", blocks, index=blocks.index(D["block"]) if D.get("block") in blocks else None,
@@ -89,7 +102,7 @@ if S.step == 1:
     st.caption("Only flats that have not registered yet are shown.")
     if st.button("Next →", type="primary"):
         if not (block and wing and house):
-            st.error("Please select Block, Wing and House Number.")
+            err("Please select Block, Wing and House Number.")
         else:
             D.update(block=block, wing=wing, house=house)
             go(2)
@@ -107,27 +120,25 @@ elif S.step == 2:
       <p class="muted">UPI ID: <b style="color:#fff;user-select:all">{pay.UPI_ID}</b></p>
       <a class="paybtn" href="{link}">PAY ₹{pay.AMOUNT}</a></div>''', unsafe_allow_html=True)
     st.image(pay.qr_png(link), caption="Scan with any UPI app", width=220)
-    D["utr"], D["shot"] = "", None
     if D["paid"] == "yes":
-        D["utr"] = st.text_input("UPI Transaction Reference / UTR (12 digits)", value=D.get("utr_v", ""),
-                                 max_chars=12, placeholder="e.g. 412345678901").strip()
-        D["utr_v"] = D["utr"]
-        st.markdown("**📸 Upload payment screenshot** (recommended – helps faster verification)")
-        D["shot"] = st.file_uploader("Choose or capture your GPay / UPI payment screenshot", type=["jpg", "jpeg", "png", "webp"],
-                                     key="shot_up", help="JPG, PNG or WEBP, max 5 MB")
+        st.markdown("**📸 Upload your payment screenshot**")
+        up = st.file_uploader("Choose or capture your GPay / UPI payment screenshot", type=["jpg", "jpeg", "png", "webp"],
+                              key="shot_up", help="JPG, PNG or WEBP, max 5 MB")
+        D["shot"] = up or D.get("shot")
         if D["shot"] is not None:
             st.image(D["shot"], caption="Screenshot attached ✓", width=200)
         st.markdown('<span class="pill warn">⏳ Pending Verification — the admin will confirm your payment</span>',
                     unsafe_allow_html=True)
     else:
+        D["shot"] = None
         st.markdown('<span class="pill bad">Payment not made yet</span>', unsafe_allow_html=True)
-    st.caption("Celebration contribution is separate from dinner charges.")
+    note("Celebration contribution is separate from dinner charges.")
     c1, c2 = st.columns(2)
     if c1.button("← Back"):
         go(1)
     if c2.button("Next →", type="primary"):
-        if D["paid"] == "yes" and not pay.valid_utr(D["utr"]):
-            st.error("Enter a valid 12-digit UTR, or choose 'I will pay later'.")
+        if D["paid"] == "yes" and D.get("shot") is None:
+            err("Please upload your payment screenshot, or choose 'I will pay later'.")
         else:
             go(3)
 
@@ -139,28 +150,22 @@ elif S.step == 3:
     D["dinner"] = ans.startswith("🎉")
     D.update(food=None, count=0, veg=0, nonveg=0)
     if D["dinner"]:
-        food = st.radio("Food preference", ["🥦 Vegetarian", "🍗 Non-Vegetarian", "🍽️ Both (mixed preferences)"])
-        if food.startswith("🍽️"):
-            D["food"] = "Both"
-            a, b = st.columns(2)
-            D["veg"] = a.number_input("🥦 Vegetarian members", 0, 50, 1)
-            D["nonveg"] = b.number_input("🍗 Non-Veg members", 0, 50, 1)
-            D["count"] = D["veg"] + D["nonveg"]
-            st.caption(f"Total dinner members: {D['count']}")
-        else:
-            D["food"] = "Vegetarian" if food.startswith("🥦") else "Non-Vegetarian"
-            n = st.radio("Number of family members attending", ["1", "2", "3", "4", "5", "More than 5"], horizontal=True)
-            D["count"] = int(n) if n.isdigit() else st.number_input("Exact number of members", 6, 50, 6)
-            D["veg"], D["nonveg"] = (D["count"], 0) if D["food"] == "Vegetarian" else (0, D["count"])
-    st.info("Dinner charges will be collected separately. The per-person price will be communicated later.")
+        st.markdown("**How many members will attend dinner?**")
+        st.caption("Enter how many are Vegetarian and how many are Non-Vegetarian. Mixed families can fill both.")
+        a, b = st.columns(2)
+        D["veg"] = int(a.number_input("🥦 Vegetarian", 0, 50, 0, key="veg_n"))
+        D["nonveg"] = int(b.number_input("🍗 Non-Veg", 0, 50, 0, key="nonveg_n"))
+        D["count"] = D["veg"] + D["nonveg"]
+        if D["count"]:
+            D["food"] = food_label(D["veg"], D["nonveg"])
+        st.markdown(f'<span class="pill ok">Total dinner members: {D["count"]}</span>', unsafe_allow_html=True)
+    note("Dinner charges will be collected separately. The per-person price will be communicated later.")
     c1, c2 = st.columns(2)
     if c1.button("← Back"):
         go(2)
     if c2.button("Next →", type="primary"):
-        if D["dinner"] and D["food"] == "Both" and (D["veg"] < 1 or D["nonveg"] < 1):
-            st.error("For 'Both', enter at least 1 vegetarian and 1 non-vegetarian member.")
-        elif D["dinner"] and D["count"] < 1:
-            st.error("Select the number of members.")
+        if D["dinner"] and D["count"] < 1:
+            err("Please enter at least 1 dinner member (Vegetarian or Non-Veg).")
         else:
             go(4)
 
@@ -169,14 +174,11 @@ elif S.step == 4:
     st.markdown("### ✅ Confirm Registration")
     rows = [("Block", D["block"]), ("Wing", D["wing"]), ("House Number", D["house"]),
             ("Celebration contribution", f"₹{pay.AMOUNT}"),
-            ("Payment", "Claimed – pending verification" if D["paid"] == "yes" else "Not paid yet"),
-            ("Payment reference", D["utr"] or "—"),
-            ("Screenshot", "Attached ✓" if D.get("shot") else "Not attached"),
+            ("Payment", "Screenshot uploaded – pending verification" if D["paid"] == "yes" else "Not paid yet"),
             ("Dinner (31 Dec 2026)", "Yes" if D["dinner"] else "No"),
-            ("Food preference", D["food"] or "—"),
             ("Dinner members", D["count"] if D["dinner"] else 0)]
-    if D.get("food") == "Both":
-        rows.append(("Veg / Non-Veg", f"{D['veg']} / {D['nonveg']}"))
+    if D["dinner"]:
+        rows.append(("Vegetarian / Non-Veg", f"{D['veg']} / {D['nonveg']}"))
     st.markdown('<div class="card">' + "".join(f'<div class="sumrow"><span>{k}</span><b>{v}</b></div>' for k, v in rows) + "</div>",
                 unsafe_allow_html=True)
     c1, c2 = st.columns(2)
@@ -186,7 +188,7 @@ elif S.step == 4:
         S.busy = True
         try:
             shot = db.upload_screenshot(D["shot"]) if D.get("shot") else None
-            ok, res = db.submit_registration({**D, "screenshot": shot, "utr": D["utr"]})
+            ok, res = db.submit_registration({**D, "screenshot": shot, "utr": None})
         except ValueError as e:
             ok, res = False, str(e)
         S.busy = False
@@ -196,4 +198,4 @@ elif S.step == 4:
             S.done = {"no": res, "block": D["block"], "wing": D["wing"], "house": D["house"], "paid": D["paid"]}
             st.rerun()
         else:
-            st.error(res)
+            err(res)
