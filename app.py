@@ -1,4 +1,5 @@
 """Resident registration app (public). The admin dashboard is a separate app: admin_app.py"""
+import re
 from pathlib import Path
 
 import streamlit as st
@@ -16,7 +17,8 @@ S = st.session_state
 S.setdefault("step", 0)
 S.setdefault("d", {})
 S.setdefault("done", None)
-LABELS = ["Home", "Contribution", "Dinner", "Confirm"]
+LABELS = ["Home", "Contribution", "Dinner & Stall", "Confirm"]
+STALL_TYPES = ["Food", "Games", "Crafts / Shopping", "Other"]
 
 
 def go(n):
@@ -52,11 +54,11 @@ if S.done:
     badge = ('<span class="pill bad">Payment not made yet</span>' if r["paid"] == "no"
              else '<span class="pill warn">⏳ Payment pending admin verification</span>')
     st.markdown(f'''<div class="card" style="text-align:center"><div class="muted">Your Registration Number</div>
-      <div class="price" style="font-size:2.2rem">{r["no"]}</div><p>Flat {r["block"]}-{r["wing"]}-{r["house"]}</p>{badge}</div>''',
+      <div class="price" style="font-size:2.2rem">{r["no"]}</div><p>{r["name"]}<br>Flat {r["block"]}-{r["wing"]}-{r["house"]}</p>{badge}</div>''',
                 unsafe_allow_html=True)
     if r["paid"] == "no":
         note("Please pay ₹500 by GPay/UPI and send the payment screenshot to the committee so it can be recorded.")
-    st.caption("Please save your registration number. Happy New Year 2027! 🎆")
+    st.caption("Please save your registration number. You will need it to edit your entry. Happy New Year 2027! 🎆")
     st.stop()
 
 # ---------------- landing ----------------
@@ -73,6 +75,89 @@ if S.step == 0:
                 unsafe_allow_html=True)
     if st.button("REGISTER NOW", type="primary"):
         go(1)
+    if st.button("✏️ Edit my entry"):
+        S.edit = {}
+        go(10)
+    st.stop()
+
+# ---------------- edit my entry (plate count etc.) ----------------
+if S.step == 10:
+    st.markdown("### ✏️ Edit My Entry")
+    E = S.setdefault("edit", {})
+    if E.get("saved"):
+        theme.ok(E["saved"])
+        if st.button("← Back to home", type="primary"):
+            S.edit = {}
+            go(0)
+        st.stop()
+    if not E.get("reg"):
+        st.caption("Enter the registration number you received and the house head name.")
+        rn = st.text_input("Registration number", placeholder="e.g. DRA27-1001")
+        hn = st.text_input("House head name")
+        locked = S.get("edit_fails", 0) >= 5
+        if locked:
+            err("Too many wrong attempts. Please contact the committee.")
+        c1, c2 = st.columns(2)
+        if c1.button("← Back"):
+            go(0)
+        if c2.button("Find my entry", type="primary", disabled=locked):
+            found = db.find_registration(rn, hn)
+            if found:
+                E["reg"] = found
+                st.rerun()
+            S.edit_fails = S.get("edit_fails", 0) + 1
+            err("No matching entry. Please check the registration number and name.")
+        st.stop()
+
+    reg = E["reg"]
+    st.markdown(f'<div class="card"><b class="gold">{reg["registration_number"]}</b><br>{reg["house_head_name"]}<br>'
+                f'Flat {reg["block"]}-{reg["wing"]}-{reg["house_number"]}</div>', unsafe_allow_html=True)
+    st.caption("You can change your dinner plate count and stall request. Payment and flat details cannot be changed here.")
+    dn = st.radio("Dinner on 31st December 2026", ["🎉 YES", "🙅 NO"], index=0 if reg["dinner_attending"] else 1)
+    attending = dn.startswith("🎉")
+    veg = nonveg = 0
+    if attending:
+        a, b = st.columns(2)
+        veg = int(a.number_input("🥦 Vegetarian plates", 0, 50, int(reg["vegetarian_count"]), key="e_veg"))
+        nonveg = int(b.number_input("🍗 Non-Veg plates", 0, 50, int(reg["non_vegetarian_count"]), key="e_nonveg"))
+        st.markdown(f'<span class="pill ok">Total plates: {veg + nonveg}</span>', unsafe_allow_html=True)
+    note("Dinner charges will be collected separately. The per-person price will be communicated later.")
+    sn = st.radio("Stall", ["🙅 No stall", "🏪 Yes, I want a stall"], index=1 if reg.get("wants_stall") else 0,
+                  label_visibility="collapsed")
+    stall = sn.startswith("🏪")
+    stype = sdet = None
+    if stall:
+        cur = reg.get("stall_type")
+        stype = st.selectbox("Stall type", STALL_TYPES, index=STALL_TYPES.index(cur) if cur in STALL_TYPES else None,
+                             placeholder="Select stall type")
+        sdet = " ".join(st.text_area("What will you offer?", value=reg.get("stall_details") or "", max_chars=200).split()) or None
+    c1, c2 = st.columns(2)
+    if c1.button("Cancel"):
+        S.edit = {}
+        go(0)
+    if c2.button("Save changes", type="primary"):
+        if attending and veg + nonveg < 1:
+            err("Please enter at least 1 plate, or choose NO for dinner.")
+        elif stall and not stype:
+            err("Please select a stall type, or choose 'No stall'.")
+        else:
+            ch = ({"dinner_attending": True, "food_preference": food_label(veg, nonveg), "vegetarian_count": veg,
+                   "non_vegetarian_count": nonveg, "dinner_member_count": veg + nonveg} if attending else
+                  {"dinner_attending": False, "food_preference": None, "vegetarian_count": 0,
+                   "non_vegetarian_count": 0, "dinner_member_count": 0})
+            ch.update(wants_stall=stall, stall_type=stype if stall else None, stall_details=sdet if stall else None)
+            before = (f"{reg['dinner_member_count']} plates (Veg {reg['vegetarian_count']} / Non-veg {reg['non_vegetarian_count']})"
+                      if reg["dinner_attending"] else "Not attending dinner")
+            after = f"{veg + nonveg} plates (Veg {veg} / Non-veg {nonveg})" if attending else "Not attending dinner"
+            try:
+                db.resident_update(reg, ch)
+            except Exception:
+                err("Could not save your changes. Please try again.")
+            else:
+                notify.notify_change(reg["registration_number"], reg["house_head_name"],
+                                     f"Block {reg['block']} - Wing {reg['wing']} - {reg['house_number']}", before, after)
+                E["saved"] = f"Your entry has been updated. Dinner: {after}."
+                st.rerun()
     st.stop()
 
 progress(S.step - 1)
@@ -100,11 +185,15 @@ if S.step == 1:
         house = st.selectbox("House Number", houses, index=houses.index(D["house"]) if D.get("house") in houses else None,
                              placeholder="Select house number")
     st.caption("Only flats that have not registered yet are shown.")
+    name = st.text_input("House head name", value=D.get("name", ""), max_chars=60, placeholder="e.g. Ramesh Kumar")
     if st.button("Next →", type="primary"):
+        name = " ".join(name.split())
         if not (block and wing and house):
             err("Please select Block, Wing and House Number.")
+        elif len(name) < 2 or not re.fullmatch(r"[A-Za-z][A-Za-z .'\-]{1,59}", name):
+            err("Please enter the house head name (letters only, at least 2 characters).")
         else:
-            D.update(block=block, wing=wing, house=house)
+            D.update(block=block, wing=wing, house=house, name=name)
             go(2)
 
 # ---------------- step 2: contribution ----------------
@@ -142,7 +231,7 @@ elif S.step == 2:
         else:
             go(3)
 
-# ---------------- step 3: dinner ----------------
+# ---------------- step 3: dinner + stall ----------------
 elif S.step == 3:
     st.markdown("### 🍽️ Dinner Preference")
     st.write("Will your family join us for dinner on **31st December 2026**?")
@@ -160,25 +249,41 @@ elif S.step == 3:
             D["food"] = food_label(D["veg"], D["nonveg"])
         st.markdown(f'<span class="pill ok">Total dinner members: {D["count"]}</span>', unsafe_allow_html=True)
     note("Dinner charges will be collected separately. The per-person price will be communicated later.")
+
+    st.markdown("### 🏪 Want to set up a stall?")
+    st.caption("Optional. If you would like to run a stall at the celebration, tell us here.")
+    sans = st.radio("Stall", ["🙅 No stall", "🏪 Yes, I want a stall"], index=1 if D.get("stall") else 0,
+                    label_visibility="collapsed")
+    D["stall"] = sans.startswith("🏪")
+    D["stall_type"], D["stall_details"] = None, None
+    if D["stall"]:
+        D["stall_type"] = st.selectbox("Stall type", STALL_TYPES, index=None, placeholder="Select stall type")
+        D["stall_details"] = " ".join(st.text_area("What will you offer? (short description)", max_chars=200,
+                                                   placeholder="e.g. Homemade snacks and tea").split()) or None
+        note("The committee will contact you to confirm stall details.")
+
     c1, c2 = st.columns(2)
     if c1.button("← Back"):
         go(2)
     if c2.button("Next →", type="primary"):
         if D["dinner"] and D["count"] < 1:
             err("Please enter at least 1 dinner member (Vegetarian or Non-Veg).")
+        elif D["stall"] and not D["stall_type"]:
+            err("Please select a stall type, or choose 'No stall'.")
         else:
             go(4)
 
 # ---------------- step 4: confirm ----------------
 elif S.step == 4:
     st.markdown("### ✅ Confirm Registration")
-    rows = [("Block", D["block"]), ("Wing", D["wing"]), ("House Number", D["house"]),
+    rows = [("House head", D["name"]), ("Block", D["block"]), ("Wing", D["wing"]), ("House Number", D["house"]),
             ("Celebration contribution", f"₹{pay.AMOUNT}"),
             ("Payment", "Screenshot uploaded – pending verification" if D["paid"] == "yes" else "Not paid yet"),
             ("Dinner (31 Dec 2026)", "Yes" if D["dinner"] else "No"),
             ("Dinner members", D["count"] if D["dinner"] else 0)]
     if D["dinner"]:
         rows.append(("Vegetarian / Non-Veg", f"{D['veg']} / {D['nonveg']}"))
+    rows.append(("Stall", f"Yes – {D['stall_type']}" if D.get("stall") else "No"))
     st.markdown('<div class="card">' + "".join(f'<div class="sumrow"><span>{k}</span><b>{v}</b></div>' for k, v in rows) + "</div>",
                 unsafe_allow_html=True)
     c1, c2 = st.columns(2)
@@ -195,7 +300,9 @@ elif S.step == 4:
         if ok:
             if D["paid"] == "yes":
                 notify.notify_paid(res, D, D["shot"].getvalue() if D.get("shot") else None)
-            S.done = {"no": res, "block": D["block"], "wing": D["wing"], "house": D["house"], "paid": D["paid"]}
+            elif D.get("stall"):
+                notify.notify_stall(res, D)
+            S.done = {"no": res, "name": D["name"], "block": D["block"], "wing": D["wing"], "house": D["house"], "paid": D["paid"]}
             st.rerun()
         else:
             err(res)
