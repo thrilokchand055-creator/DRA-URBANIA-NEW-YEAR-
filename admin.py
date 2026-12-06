@@ -80,6 +80,7 @@ def _payment_card(r, me, can_verify, can_edit):
     icon = {"Pending Verification": "🟡", "Verified": "🟢", "Rejected": "🔴", "Not Paid": "⚪"}[r["payment_status"]]
     with st.expander(f"{icon} Flat {flat} · {r['payment_status']}"):
         st.write(f"**House head:** {_s(r.get('house_head_name')) or '—'}")
+        st.write(f"**Mobile:** {_s(r.get('mobile_number')) or '—'}")
         st.write(f"**Reg No:** {r['registration_number']}")
         dinner = f"Yes – {r['dinner_member_count']} (Veg {r['vegetarian_count']} / Non-veg {r['non_vegetarian_count']})" \
             if r["dinner_attending"] else "No"
@@ -118,6 +119,7 @@ def _modify_section(df, v, apts, me, pk):
     cur = df[df.id == mpick].iloc[0].to_dict()
     k = mpick
     name = st.text_input("House head name", value=_s(cur.get("house_head_name")), max_chars=60, key=f"m_name_{k}")
+    mobile = st.text_input("Mobile number", value=_s(cur.get("mobile_number")), max_chars=15, key=f"m_mob_{k}")
     cur_flat = (cur["block"], cur["wing"], cur["house_number"])
     taken = set(zip(df.block, df.wing, df.house_number))
     free = [t for t in zip(apts.block, apts.wing, apts.house_number) if t not in taken]
@@ -145,12 +147,15 @@ def _modify_section(df, v, apts, me, pk):
         nm = " ".join(name.split())
         if len(nm) < 2 or not re.fullmatch(r"[A-Za-z][A-Za-z .'\-]{1,59}", nm):
             err("Enter a valid house head name (letters only, at least 2 characters).")
+        elif mobile.strip() and not db.valid_mobile(db.clean_mobile(mobile)):
+            err("Enter a valid 10-digit mobile number, or leave it empty.")
         elif attending and vg + nv < 1:
             err("Enter at least 1 plate, or set Dinner to No.")
         elif stall and not stype:
             err("Select a stall type, or set Stall to No.")
         else:
-            ch = {"house_head_name": nm, "block": flat[0], "wing": flat[1], "house_number": flat[2],
+            ch = {"house_head_name": nm, "mobile_number": db.clean_mobile(mobile) or None, "block": flat[0],
+                  "wing": flat[1], "house_number": flat[2],
                   "wants_stall": stall, "stall_type": stype if stall else None,
                   "stall_details": sdet if stall else None}
             if attending:
@@ -214,7 +219,7 @@ def render():
     cols = ["id", "registration_number", "block", "wing", "house_number", "payment_status", "dinner_attending",
             "food_preference", "dinner_member_count", "vegetarian_count", "non_vegetarian_count",
             "contribution_amount", "payment_screenshot_url", "created_at", "house_head_name",
-            "wants_stall", "stall_type", "stall_details"]
+            "wants_stall", "stall_type", "stall_details", "mobile_number"]
     if df.empty:
         df = pd.DataFrame(columns=cols)
     ver = df[df.payment_status == "Verified"]
@@ -278,7 +283,7 @@ def render():
         fb = c[0].selectbox("Block", ["All"] + (sorted(df.block.unique()) if len(df) else []), key="reg_block")
         fw_opts = sorted(df[df.block == fb].wing.unique()) if (fb != "All" and len(df)) else (sorted(df.wing.unique()) if len(df) else [])
         fw = c[1].selectbox("Wing", ["All"] + fw_opts, key=f"reg_wing_{fb}")
-        q = st.text_input("Search house number or name")
+        q = st.text_input("Search house number, name or mobile")
         c = st.columns(2)
         fp = c[0].selectbox("Payment", ["All"] + db.STATUSES)
         fd = c[1].selectbox("Dinner", ["All", "Yes", "No"])
@@ -289,7 +294,8 @@ def render():
             v = v[v.wing == fw]
         if q:
             qq = q.strip()
-            v = v[v.house_number.str.contains(qq, na=False) | v.house_head_name.fillna("").str.contains(qq, case=False)]
+            v = v[v.house_number.str.contains(qq, na=False) | v.house_head_name.fillna("").str.contains(qq, case=False)
+                  | v.mobile_number.fillna("").astype(str).str.contains(qq)]
         if fp != "All":
             v = v[v.payment_status == fp]
         if fd != "All":
@@ -297,7 +303,7 @@ def render():
         v = v.sort_values(["block", "wing", "house_number"])
         st.caption(f"Showing {len(v)} of {len(df)} registrations"
                    + (f" · Block {fb}" if fb != "All" else "") + (f" · Wing {fw}" if fw != "All" else ""))
-        show = pd.DataFrame({"Name": v.house_head_name, "Block": v.block, "Wing": v.wing, "House": v.house_number,
+        show = pd.DataFrame({"Name": v.house_head_name, "Mobile": v.mobile_number, "Block": v.block, "Wing": v.wing, "House": v.house_number,
                              "Payment": v.payment_status,
                              "Dinner": v.dinner_attending.map({True: "Yes", False: "No"}), "Food": v.food_preference,
                              "Members": v.dinner_member_count})
