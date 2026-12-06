@@ -58,7 +58,7 @@ if S.done:
                 unsafe_allow_html=True)
     if r["paid"] == "no":
         note("Please pay ₹500 by GPay/UPI and send the payment screenshot to the committee so it can be recorded.")
-    st.caption("Please save your registration number. You will need it to edit your entry. Happy New Year 2027! 🎆")
+    st.caption("Please save your registration number. To edit your entry later, use your flat and house head name. Happy New Year 2027! 🎆")
     st.stop()
 
 # ---------------- landing ----------------
@@ -91,8 +91,16 @@ if S.step == 10:
             go(0)
         st.stop()
     if not E.get("reg"):
-        st.caption("Enter the registration number you received and the house head name.")
-        rn = st.text_input("Registration number", placeholder="e.g. DRA27-1001")
+        st.caption("Select your flat and enter the house head name used at registration.")
+        taken = sorted(db.registered_flats(), key=lambda t: (t[0], t[1], int(t[2])))
+        eb = st.selectbox("Block", sorted({t[0] for t in taken}), index=None, placeholder="Select block", key="eb")
+        ew = eh = None
+        if eb:
+            ew = st.selectbox("Wing", sorted({t[1] for t in taken if t[0] == eb}), index=None,
+                              placeholder="Select wing", key=f"ew_{eb}")
+        if eb and ew:
+            eh = st.selectbox("House Number", sorted({t[2] for t in taken if t[0] == eb and t[1] == ew}, key=int),
+                              index=None, placeholder="Select house number", key=f"eh_{eb}_{ew}")
         hn = st.text_input("House head name")
         locked = S.get("edit_fails", 0) >= 5
         if locked:
@@ -101,12 +109,15 @@ if S.step == 10:
         if c1.button("← Back"):
             go(0)
         if c2.button("Find my entry", type="primary", disabled=locked):
-            found = db.find_registration(rn, hn)
-            if found:
-                E["reg"] = found
-                st.rerun()
-            S.edit_fails = S.get("edit_fails", 0) + 1
-            err("No matching entry. Please check the registration number and name.")
+            if not (eb and ew and eh):
+                err("Please select Block, Wing and House Number.")
+            else:
+                found = db.find_registration_by_flat(eb, ew, eh, hn)
+                if found:
+                    E["reg"] = found
+                    st.rerun()
+                S.edit_fails = S.get("edit_fails", 0) + 1
+                err("No matching entry. Please check the flat and the house head name.")
         st.stop()
 
     reg = E["reg"]
@@ -231,7 +242,7 @@ elif S.step == 2:
         else:
             go(3)
 
-# ---------------- step 3: dinner + stall ----------------
+# ---------------- step 3: dinner ----------------
 elif S.step == 3:
     st.markdown("### 🍽️ Dinner Preference")
     st.write("Will your family join us for dinner on **31st December 2026**?")
