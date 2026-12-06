@@ -1,4 +1,4 @@
-"""UPI / GPay helpers. Payment is NEVER auto-verified: the resident only submits a UTR; an admin verifies."""
+"""UPI / GPay helpers. Payment is NEVER auto-verified: the resident uploads a screenshot; an admin verifies."""
 import io
 import re
 from urllib.parse import quote
