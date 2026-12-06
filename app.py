@@ -123,9 +123,10 @@ if S.step == 10:
     reg = E["reg"]
     st.markdown(f'<div class="card"><b class="gold">{reg["registration_number"]}</b><br>{reg["house_head_name"]}<br>'
                 f'Flat {reg["block"]}-{reg["wing"]}-{reg["house_number"]}</div>', unsafe_allow_html=True)
-    st.caption("You can update your name, dinner plates, stall request and payment proof. "
+    st.caption("You can update your name, mobile number, dinner plates, stall request and payment proof. "
                "Only the committee can change the flat.")
     new_name = st.text_input("House head name", value=reg.get("house_head_name") or "", max_chars=60, key="e_name")
+    new_mobile = st.text_input("Mobile number (optional)", value=reg.get("mobile_number") or "", max_chars=15, key="e_mobile")
     dn = st.radio("Dinner on 31st December 2026", ["🎉 YES", "🙅 NO"], index=0 if reg["dinner_attending"] else 1)
     attending = dn.startswith("🎉")
     veg = nonveg = 0
@@ -172,6 +173,8 @@ if S.step == 10:
         nm = " ".join(new_name.split())
         if len(nm) < 2 or not re.fullmatch(r"[A-Za-z][A-Za-z .'\-]{1,59}", nm):
             err("Please enter the house head name (letters only, at least 2 characters).")
+        elif new_mobile.strip() and not db.valid_mobile(db.clean_mobile(new_mobile)):
+            err("Please enter a valid 10-digit mobile number, or leave it empty.")
         elif attending and veg + nonveg < 1:
             err("Please enter at least 1 plate, or choose NO for dinner.")
         elif stall and not stype:
@@ -181,8 +184,8 @@ if S.step == 10:
                    "non_vegetarian_count": nonveg, "dinner_member_count": veg + nonveg} if attending else
                   {"dinner_attending": False, "food_preference": None, "vegetarian_count": 0,
                    "non_vegetarian_count": 0, "dinner_member_count": 0})
-            ch.update(house_head_name=nm, wants_stall=stall, stall_type=stype if stall else None,
-                      stall_details=sdet if stall else None)
+            ch.update(house_head_name=nm, mobile_number=db.clean_mobile(new_mobile) or None, wants_stall=stall,
+                      stall_type=stype if stall else None, stall_details=sdet if stall else None)
             before = (f"{reg['dinner_member_count']} plates (Veg {reg['vegetarian_count']} / Non-veg {reg['non_vegetarian_count']})"
                       if reg["dinner_attending"] else "Not attending dinner")
             after = f"{veg + nonveg} plates (Veg {veg} / Non-veg {nonveg})" if attending else "Not attending dinner"
@@ -200,6 +203,8 @@ if S.step == 10:
                 extra = []
                 if nm != (reg.get("house_head_name") or ""):
                     extra.append(f"name changed to {nm}")
+                if (db.clean_mobile(new_mobile) or None) != (reg.get("mobile_number") or None):
+                    extra.append("mobile number updated")
                 if path:
                     extra.append("payment screenshot uploaded")
                     notify.notify_screenshot(reg["registration_number"], nm, flat_txt, shot.getvalue())
@@ -237,14 +242,19 @@ if S.step == 1:
                              placeholder="Select house number")
     st.caption("Only flats that have not registered yet are shown.")
     name = st.text_input("House head name", value=D.get("name", ""), max_chars=60, placeholder="e.g. Ramesh Kumar")
+    mobile = st.text_input("Mobile number (optional)", value=D.get("mobile", ""), max_chars=15,
+                           placeholder="10-digit mobile number")
     if st.button("Next →", type="primary"):
         name = " ".join(name.split())
+        mob = db.clean_mobile(mobile)
         if not (block and wing and house):
             err("Please select Block, Wing and House Number.")
         elif len(name) < 2 or not re.fullmatch(r"[A-Za-z][A-Za-z .'\-]{1,59}", name):
             err("Please enter the house head name (letters only, at least 2 characters).")
+        elif mob and not db.valid_mobile(mob):
+            err("Please enter a valid 10-digit mobile number, or leave it empty.")
         else:
-            D.update(block=block, wing=wing, house=house, name=name)
+            D.update(block=block, wing=wing, house=house, name=name, mobile=mob)
             go(2)
 
 # ---------------- step 2: contribution ----------------
@@ -327,7 +337,8 @@ elif S.step == 3:
 # ---------------- step 4: confirm ----------------
 elif S.step == 4:
     st.markdown("### ✅ Confirm Registration")
-    rows = [("House head", D["name"]), ("Block", D["block"]), ("Wing", D["wing"]), ("House Number", D["house"]),
+    rows = [("House head", D["name"]), ("Mobile", D.get("mobile") or "—"), ("Block", D["block"]), ("Wing", D["wing"]),
+            ("House Number", D["house"]),
             ("Celebration contribution", f"₹{pay.AMOUNT}"),
             ("Payment", "Screenshot uploaded – pending verification" if D["paid"] == "yes" else "Not paid yet"),
             ("Dinner (31 Dec 2026)", "Yes" if D["dinner"] else "No"),
