@@ -14,6 +14,20 @@ BUCKET = "payment-screenshots"
 STATUSES = ["Not Paid", "Pending Verification", "Verified", "Rejected"]
 
 
+def clean_mobile(x) -> str:
+    """Return a 10-digit Indian mobile number (digits only) or '' if empty. Accepts +91 / 0 prefixes."""
+    digits = "".join(ch for ch in str(x or "") if ch.isdigit())
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    if len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    return digits
+
+
+def valid_mobile(digits: str) -> bool:
+    return len(digits) == 10 and digits[0] in "6789"
+
+
 @st.cache_resource
 def client():
     url = st.secrets["SUPABASE_URL"].strip().rstrip("/.")
@@ -69,6 +83,7 @@ def submit_registration(d: dict) -> tuple[bool, str]:
             "p_veg": d["veg"], "p_nonveg": d["nonveg"], "p_name": d["name"],
             "p_stall": bool(d.get("stall")), "p_stall_type": d.get("stall_type"),
             "p_stall_details": d.get("stall_details"),
+            "p_mobile": d.get("mobile") or None,
         }).execute()
         return True, r.data
     except Exception as e:  # postgrest APIError
