@@ -69,12 +69,13 @@ input::placeholder, textarea::placeholder {color:#8fa0d0 !important; -webkit-tex
 div.stButton>button:not([kind="primary"]), div.stDownloadButton>button {background:#0F1D45 !important; color:#f6e2a0 !important;}
 div.stButton>button[kind="primary"] p {color:#0b1a45 !important;}
 [data-testid="stNumberInput"] button {background:#0F1D45 !important; color:#ffffff !important;}
-[data-testid="stAlert"] {background:#0F1D45 !important; border:1px solid #D4AF37; border-radius:14px;}
+[data-testid="stAlert"], [data-testid="stAlert"] div, [data-testid="stAlertContainer"] {background:#0F1D45 !important;}
+[data-testid="stAlert"] {border:1px solid #D4AF37; border-radius:14px;}
 [data-testid="stAlert"] * {color:#ffffff !important;}
 .note {background:rgba(212,175,55,.14); border:1px solid #D4AF37; border-radius:14px; padding:12px 14px; color:#ffffff !important; margin:10px 0;}
 .err {background:rgba(255,82,82,.18); border:1px solid #ff5252; border-radius:14px; padding:12px 14px; color:#ffffff !important; margin:10px 0;}
 [data-testid="stTabs"] button p {color:#f6e2a0 !important;}
-[data-testid="stDataFrame"] {background:#fff; border-radius:12px;}
+.okbox {background:rgba(62,207,113,.18); border:1px solid #3ecf71; border-radius:14px; padding:12px 14px; color:#ffffff !important; margin:10px 0;}
 .paybtn, .paybtn:visited {color:#0b1a45 !important;}
 .kpi span {color:#b8c4e6 !important;}
 </style>
@@ -83,3 +84,15 @@ div.stButton>button[kind="primary"] p {color:#0b1a45 !important;}
 
 def inject():
     st.markdown(CSS, unsafe_allow_html=True)
+
+
+def note(text):
+    st.markdown(f'<div class="note">{text}</div>', unsafe_allow_html=True)
+
+
+def err(text):
+    st.markdown(f'<div class="err">⚠️ {text}</div>', unsafe_allow_html=True)
+
+
+def ok(text):
+    st.markdown(f'<div class="okbox">✅ {text}</div>', unsafe_allow_html=True)
