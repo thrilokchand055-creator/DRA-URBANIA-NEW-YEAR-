@@ -66,7 +66,9 @@ def submit_registration(d: dict) -> tuple[bool, str]:
             "p_block": d["block"], "p_wing": d["wing"], "p_house": d["house"],
             "p_utr": d.get("utr") or None, "p_screenshot": d.get("screenshot"),
             "p_dinner": d["dinner"], "p_food": d.get("food"), "p_count": d["count"],
-            "p_veg": d["veg"], "p_nonveg": d["nonveg"],
+            "p_veg": d["veg"], "p_nonveg": d["nonveg"], "p_name": d["name"],
+            "p_stall": bool(d.get("stall")), "p_stall_type": d.get("stall_type"),
+            "p_stall_details": d.get("stall_details"),
         }).execute()
         return True, r.data
     except Exception as e:  # postgrest APIError
@@ -118,9 +120,17 @@ def signed_url(path: str) -> str | None:
         return None
 
 
+def _plain(v):
+    """JSON-safe value for audit logs (handles numpy / pandas types and NaN)."""
+    if v is None or (isinstance(v, float) and v != v):
+        return None
+    return v if isinstance(v, (str, bool, int, float)) else str(v)
+
+
 def audit(actor, action, reg_id, old, new):
+    clean = lambda x: None if x is None else {k: _plain(v) for k, v in x.items()}
     client().table("audit_logs").insert({"actor": actor, "action": action, "registration_id": reg_id,
-                                         "old_data": old, "new_data": new}).execute()
+                                         "old_data": clean(old), "new_data": clean(new)}).execute()
 
 
 def set_payment_status(reg: dict, status: str, actor: str):
@@ -128,8 +138,7 @@ def set_payment_status(reg: dict, status: str, actor: str):
     client().table("registrations").update({"payment_status": status}).eq("id", reg["id"]).execute()
     client().table("payment_logs").insert({
         "registration_id": reg["id"], "amount": reg["contribution_amount"],
-        "transaction_reference": reg["upi_transaction_id"] if isinstance(reg.get("upi_transaction_id"), str) else None,
-        "payment_status": status,
+        "transaction_reference": reg["upi_transaction_id"] if isinstance(reg.get("upi_transaction_id"), str) else None, "payment_status": status,
         "verified_by": actor, "verified_at": now}).execute()
     audit(actor, f"payment_{status.lower().replace(' ', '_')}", reg["id"],
           {"payment_status": reg["payment_status"]}, {"payment_status": status})
@@ -139,6 +148,36 @@ def update_registration(reg: dict, changes: dict, actor: str):
     old = {k: reg[k] for k in changes}
     client().table("registrations").update(changes).eq("id", reg["id"]).execute()
     audit(actor, "edit_registration", reg["id"], old, changes)
+
+
+def delete_registration(reg: dict, actor: str):
+    """Admin delete: logs the full record first, then removes it (frees the flat) and its screenshot."""
+    audit(actor, "delete_registration", reg["id"], reg, None)
+    client().table("registrations").delete().eq("id", reg["id"]).execute()
+    path = reg.get("payment_screenshot_url")
+    if isinstance(path, str):
+        try:
+            client().storage.from_(BUCKET).remove([path])
+        except Exception:
+            pass
+
+
+# ---------- resident self-service edit ----------
+def find_registration(reg_no: str, name: str):
+    """Resident proves ownership with registration number + house head name. Returns the row or None."""
+    reg_no = (reg_no or "").strip().upper()
+    given = " ".join((name or "").split()).lower()
+    if not reg_no or not given:
+        return None
+    rows = client().table("registrations").select("*").eq("registration_number", reg_no).limit(1).execute().data
+    if not rows:
+        return None
+    stored = " ".join((rows[0].get("house_head_name") or "").split()).lower()
+    return rows[0] if stored and hmac.compare_digest(given.encode(), stored.encode()) else None
+
+
+def resident_update(reg: dict, changes: dict):
+    update_registration(reg, changes, f"resident:{reg['registration_number']}")
 
 
 def audit_df() -> pd.DataFrame:
