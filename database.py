@@ -193,6 +193,23 @@ def resident_update(reg: dict, changes: dict):
     update_registration(reg, changes, f"resident:{reg['registration_number']}")
 
 
+def resident_submit_payment(reg: dict, path: str):
+    """Resident uploads a payment screenshot later: status becomes Pending Verification."""
+    actor = f"resident:{reg['registration_number']}"
+    client().table("registrations").update({"payment_screenshot_url": path,
+                                            "payment_status": "Pending Verification"}).eq("id", reg["id"]).execute()
+    client().table("payment_logs").insert({"registration_id": reg["id"], "amount": 500, "transaction_reference": None,
+                                           "payment_status": "Pending Verification"}).execute()
+    audit(actor, "payment_screenshot_uploaded", reg["id"], {"payment_status": reg["payment_status"]},
+          {"payment_status": "Pending Verification"})
+    old = reg.get("payment_screenshot_url")
+    if isinstance(old, str):
+        try:
+            client().storage.from_(BUCKET).remove([old])
+        except Exception:
+            pass
+
+
 def audit_df() -> pd.DataFrame:
     return pd.DataFrame(client().table("audit_logs").select("*").order("created_at", desc=True).limit(500).execute().data)
 
