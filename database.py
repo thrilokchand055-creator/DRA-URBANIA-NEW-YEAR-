@@ -176,6 +176,19 @@ def find_registration(reg_no: str, name: str):
     return rows[0] if stored and hmac.compare_digest(given.encode(), stored.encode()) else None
 
 
+def find_registration_by_flat(block: str, wing: str, house: str, name: str):
+    """Resident proves ownership with block + wing + house number + house head name."""
+    given = " ".join((name or "").split()).lower()
+    if not (block and wing and house and given):
+        return None
+    rows = (client().table("registrations").select("*").eq("block", block).eq("wing", wing)
+            .eq("house_number", house).limit(1).execute().data)
+    if not rows:
+        return None
+    stored = " ".join((rows[0].get("house_head_name") or "").split()).lower()
+    return rows[0] if stored and hmac.compare_digest(given.encode(), stored.encode()) else None
+
+
 def resident_update(reg: dict, changes: dict):
     update_registration(reg, changes, f"resident:{reg['registration_number']}")
 
