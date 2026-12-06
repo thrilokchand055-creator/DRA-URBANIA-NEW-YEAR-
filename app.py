@@ -57,7 +57,7 @@ if S.done:
       <div class="price" style="font-size:2.2rem">{r["no"]}</div><p>{r["name"]}<br>Flat {r["block"]}-{r["wing"]}-{r["house"]}</p>{badge}</div>''',
                 unsafe_allow_html=True)
     if r["paid"] == "no":
-        note("Please pay ₹500 by GPay/UPI and send the payment screenshot to the committee so it can be recorded.")
+        note("Please pay ₹500 by GPay/UPI and upload the payment screenshot using 'Edit my entry' on the home page.")
     st.caption("Please save your registration number. To edit your entry later, use your flat and house head name. Happy New Year 2027! 🎆")
     st.stop()
 
@@ -80,7 +80,7 @@ if S.step == 0:
         go(10)
     st.stop()
 
-# ---------------- edit my entry (plate count etc.) ----------------
+# ---------------- edit my entry ----------------
 if S.step == 10:
     st.markdown("### ✏️ Edit My Entry")
     E = S.setdefault("edit", {})
@@ -123,7 +123,9 @@ if S.step == 10:
     reg = E["reg"]
     st.markdown(f'<div class="card"><b class="gold">{reg["registration_number"]}</b><br>{reg["house_head_name"]}<br>'
                 f'Flat {reg["block"]}-{reg["wing"]}-{reg["house_number"]}</div>', unsafe_allow_html=True)
-    st.caption("You can change your dinner plate count and stall request. Payment and flat details cannot be changed here.")
+    st.caption("You can update your name, dinner plates, stall request and payment proof. "
+               "Only the committee can change the flat.")
+    new_name = st.text_input("House head name", value=reg.get("house_head_name") or "", max_chars=60, key="e_name")
     dn = st.radio("Dinner on 31st December 2026", ["🎉 YES", "🙅 NO"], index=0 if reg["dinner_attending"] else 1)
     attending = dn.startswith("🎉")
     veg = nonveg = 0
@@ -142,12 +144,35 @@ if S.step == 10:
         stype = st.selectbox("Stall type", STALL_TYPES, index=STALL_TYPES.index(cur) if cur in STALL_TYPES else None,
                              placeholder="Select stall type")
         sdet = " ".join(st.text_area("What will you offer?", value=reg.get("stall_details") or "", max_chars=200).split()) or None
+
+    st.markdown("### 💰 Payment")
+    pstat = reg["payment_status"]
+    shot = None
+    if pstat == "Verified":
+        st.markdown('<span class="pill ok">✅ Payment verified</span>', unsafe_allow_html=True)
+    elif pstat == "Pending Verification":
+        st.markdown('<span class="pill warn">⏳ Screenshot submitted, pending verification</span>', unsafe_allow_html=True)
+    else:
+        label = "Payment rejected. Please upload a clear screenshot" if pstat == "Rejected" else "Payment not made yet"
+        st.markdown(f'<span class="pill bad">{label}</span>', unsafe_allow_html=True)
+        link = pay.upi_link(f"Flat {reg['block']}-{reg['wing']}-{reg['house_number']} NY2027")
+        st.markdown(f'''<div class="card"><b class="gold">Pay ₹{pay.AMOUNT} with Google Pay / any UPI app</b>
+          <p class="muted">UPI ID: <b style="color:#fff;user-select:all">{pay.UPI_ID}</b></p>
+          <a class="paybtn" href="{link}">PAY ₹{pay.AMOUNT}</a></div>''', unsafe_allow_html=True)
+        shot = st.file_uploader("📸 Upload payment screenshot", type=["jpg", "jpeg", "png", "webp"], key="e_shot",
+                                help="JPG, PNG or WEBP, max 5 MB")
+        if shot is not None:
+            st.image(shot, caption="Screenshot attached ✓", width=200)
+
     c1, c2 = st.columns(2)
     if c1.button("Cancel"):
         S.edit = {}
         go(0)
     if c2.button("Save changes", type="primary"):
-        if attending and veg + nonveg < 1:
+        nm = " ".join(new_name.split())
+        if len(nm) < 2 or not re.fullmatch(r"[A-Za-z][A-Za-z .'\-]{1,59}", nm):
+            err("Please enter the house head name (letters only, at least 2 characters).")
+        elif attending and veg + nonveg < 1:
             err("Please enter at least 1 plate, or choose NO for dinner.")
         elif stall and not stype:
             err("Please select a stall type, or choose 'No stall'.")
@@ -156,18 +181,33 @@ if S.step == 10:
                    "non_vegetarian_count": nonveg, "dinner_member_count": veg + nonveg} if attending else
                   {"dinner_attending": False, "food_preference": None, "vegetarian_count": 0,
                    "non_vegetarian_count": 0, "dinner_member_count": 0})
-            ch.update(wants_stall=stall, stall_type=stype if stall else None, stall_details=sdet if stall else None)
+            ch.update(house_head_name=nm, wants_stall=stall, stall_type=stype if stall else None,
+                      stall_details=sdet if stall else None)
             before = (f"{reg['dinner_member_count']} plates (Veg {reg['vegetarian_count']} / Non-veg {reg['non_vegetarian_count']})"
                       if reg["dinner_attending"] else "Not attending dinner")
             after = f"{veg + nonveg} plates (Veg {veg} / Non-veg {nonveg})" if attending else "Not attending dinner"
+            flat_txt = f"Block {reg['block']} - Wing {reg['wing']} - {reg['house_number']}"
             try:
+                path = db.upload_screenshot(shot) if shot is not None else None
                 db.resident_update(reg, ch)
+                if path:
+                    db.resident_submit_payment(reg, path)
+            except ValueError as e:
+                err(str(e))
             except Exception:
                 err("Could not save your changes. Please try again.")
             else:
-                notify.notify_change(reg["registration_number"], reg["house_head_name"],
-                                     f"Block {reg['block']} - Wing {reg['wing']} - {reg['house_number']}", before, after)
-                E["saved"] = f"Your entry has been updated. Dinner: {after}."
+                extra = []
+                if nm != (reg.get("house_head_name") or ""):
+                    extra.append(f"name changed to {nm}")
+                if path:
+                    extra.append("payment screenshot uploaded")
+                    notify.notify_screenshot(reg["registration_number"], nm, flat_txt, shot.getvalue())
+                notify.notify_change(reg["registration_number"], nm, flat_txt, before,
+                                     after + (" | " + ", ".join(extra) if extra else ""))
+                E["saved"] = ("Your entry has been updated. Dinner: " + after + "."
+                              + (" Payment screenshot received, pending verification." if path else "")
+                              + (" Use your new name next time you edit." if "name changed" in " ".join(extra) else ""))
                 st.rerun()
     st.stop()
 
@@ -242,7 +282,7 @@ elif S.step == 2:
         else:
             go(3)
 
-# ---------------- step 3: dinner ----------------
+# ---------------- step 3: dinner + stall ----------------
 elif S.step == 3:
     st.markdown("### 🍽️ Dinner Preference")
     st.write("Will your family join us for dinner on **31st December 2026**?")
