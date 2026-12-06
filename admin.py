@@ -1,6 +1,7 @@
 """Simple admin dashboard. Entry point: admin_app.py"""
 import io
 import json
+import re
 import time
 
 import pandas as pd
@@ -11,6 +12,7 @@ import database as db
 from theme import err, note, ok
 
 GOLD = ["#D4AF37", "#F6E2A0", "#3B6FE0", "#8FA0D0"]
+STALL_TYPES = ["Food", "Games", "Crafts / Shopping", "Other"]
 
 
 def _login():
@@ -64,17 +66,26 @@ def _style(fig):
     return fig
 
 
+def _s(x):
+    """Text value or empty string (database NULLs arrive as NaN in pandas)."""
+    return x if isinstance(x, str) else ""
+
+
+def _label(r):
+    return f"{r['block']}-{r['wing']}-{r['house_number']} · {_s(r.get('house_head_name')) or 'no name'} · {r['registration_number']}"
+
+
 def _payment_card(r, me, can_verify, can_edit):
     flat = f"{r['block']}-{r['wing']}-{r['house_number']}"
     icon = {"Pending Verification": "🟡", "Verified": "🟢", "Rejected": "🔴", "Not Paid": "⚪"}[r["payment_status"]]
     with st.expander(f"{icon} Flat {flat} · {r['payment_status']}"):
-        st.write(f"**House head:** {r.get('house_head_name') or '—'}")
+        st.write(f"**House head:** {_s(r.get('house_head_name')) or '—'}")
         st.write(f"**Reg No:** {r['registration_number']}")
         dinner = f"Yes – {r['dinner_member_count']} (Veg {r['vegetarian_count']} / Non-veg {r['non_vegetarian_count']})" \
             if r["dinner_attending"] else "No"
         st.write(f"**Dinner:** {dinner}")
         if r.get("wants_stall"):
-            st.write(f"**Stall:** {r.get('stall_type')} – {r.get('stall_details') or 'no details'}")
+            st.write(f"**Stall:** {_s(r.get('stall_type'))} – {_s(r.get('stall_details')) or 'no details'}")
         if isinstance(r.get("payment_screenshot_url"), str):
             url = db.signed_url(r["payment_screenshot_url"])
             if url:
@@ -89,26 +100,97 @@ def _payment_card(r, me, can_verify, can_edit):
             if b.button("❌ Reject", key=f"r_{r['id']}"):
                 db.set_payment_status(r, "Rejected", me["username"])
                 st.rerun()
-        if can_edit and st.checkbox("🗑️ Delete this registration", key=f"del_{r['id']}"):
-            note("This permanently removes the registration and its screenshot, and the flat can register again.")
-            if st.button("Confirm delete", key=f"delc_{r['id']}"):
-                db.delete_registration(r, me["username"])
+        st.caption("To modify or delete this entry, use the Registrations tab.")
+
+
+def _modify_section(df, v, apts, me, pk):
+    st.markdown("#### ✏️ Modify an entry")
+    st.caption("Pick a house from the list above (filtered by block / wing), then change anything.")
+    if "modified_msg" in st.session_state:
+        ok(st.session_state.pop("modified_msg"))
+    opts = v.sort_values(["block", "wing", "house_number"])
+    labels = {r["id"]: _label(r) for _, r in opts.iterrows()}
+    pick_key = f"mod_pick_{pk}"
+    mpick = st.selectbox("Select house to modify", list(labels.keys()), format_func=lambda i: labels[i],
+                         index=None, placeholder="Select a house", key=pick_key)
+    if not mpick:
+        return
+    cur = df[df.id == mpick].iloc[0].to_dict()
+    k = mpick
+    name = st.text_input("House head name", value=_s(cur.get("house_head_name")), max_chars=60, key=f"m_name_{k}")
+    cur_flat = (cur["block"], cur["wing"], cur["house_number"])
+    taken = set(zip(df.block, df.wing, df.house_number))
+    free = [t for t in zip(apts.block, apts.wing, apts.house_number) if t not in taken]
+    flats = [cur_flat] + sorted(free, key=lambda t: (t[0], t[1], int(t[2])))
+    flat = st.selectbox("Flat", flats, key=f"m_flat_{k}",
+                        format_func=lambda t: f"{t[0]}-{t[1]}-{t[2]}" + (" (current)" if t == cur_flat else " (free)"))
+    status = st.selectbox("Payment status", db.STATUSES, index=db.STATUSES.index(cur["payment_status"]), key=f"m_pay_{k}")
+    dn = st.radio("Dinner", ["Yes", "No"], index=0 if cur["dinner_attending"] else 1, horizontal=True, key=f"m_dn_{k}")
+    attending = dn == "Yes"
+    vg = nv = 0
+    if attending:
+        a, b = st.columns(2)
+        vg = int(a.number_input("Veg plates", 0, 100, int(cur["vegetarian_count"]), key=f"m_vg_{k}"))
+        nv = int(b.number_input("Non-veg plates", 0, 100, int(cur["non_vegetarian_count"]), key=f"m_nv_{k}"))
+    sn = st.radio("Stall", ["No", "Yes"], index=1 if cur.get("wants_stall") else 0, horizontal=True, key=f"m_sn_{k}")
+    stall = sn == "Yes"
+    stype = sdet = None
+    if stall:
+        cst = cur.get("stall_type")
+        stype = st.selectbox("Stall type", STALL_TYPES, index=STALL_TYPES.index(cst) if cst in STALL_TYPES else None,
+                             placeholder="Select stall type", key=f"m_st_{k}")
+        sdet = " ".join(st.text_area("Stall details", value=_s(cur.get("stall_details")), max_chars=200,
+                                     key=f"m_sd_{k}").split()) or None
+    if st.button("💾 Save changes", type="primary", key=f"m_save_{k}"):
+        nm = " ".join(name.split())
+        if len(nm) < 2 or not re.fullmatch(r"[A-Za-z][A-Za-z .'\-]{1,59}", nm):
+            err("Enter a valid house head name (letters only, at least 2 characters).")
+        elif attending and vg + nv < 1:
+            err("Enter at least 1 plate, or set Dinner to No.")
+        elif stall and not stype:
+            err("Select a stall type, or set Stall to No.")
+        else:
+            ch = {"house_head_name": nm, "block": flat[0], "wing": flat[1], "house_number": flat[2],
+                  "wants_stall": stall, "stall_type": stype if stall else None,
+                  "stall_details": sdet if stall else None}
+            if attending:
+                ch.update(dinner_attending=True,
+                          food_preference="Both" if (vg and nv) else ("Vegetarian" if vg else "Non-Vegetarian"),
+                          vegetarian_count=vg, non_vegetarian_count=nv, dinner_member_count=vg + nv)
+            else:
+                ch.update(dinner_attending=False, food_preference=None, vegetarian_count=0,
+                          non_vegetarian_count=0, dinner_member_count=0)
+            try:
+                db.update_registration(cur, ch, me["username"])
+                if status != cur["payment_status"]:
+                    db.set_payment_status(cur, status, me["username"])
+            except Exception as e:
+                err(f"Could not save changes. {getattr(e, 'message', e)}")
+            else:
+                st.session_state["modified_msg"] = f"Updated {labels[mpick]}."
+                st.session_state.pop(pick_key, None)
                 st.rerun()
-        if can_edit and st.checkbox("Edit dinner details", key=f"e_{r['id']}"):
-            dn = st.checkbox("Attending dinner", bool(r["dinner_attending"]), key=f"d_{r['id']}")
-            vg = st.number_input("Veg members", 0, 100, int(r["vegetarian_count"]), key=f"vg_{r['id']}")
-            nv = st.number_input("Non-veg members", 0, 100, int(r["non_vegetarian_count"]), key=f"nv_{r['id']}")
-            if st.button("Save changes", key=f"s_{r['id']}"):
-                if dn and vg + nv < 1:
-                    err("Enter at least 1 member.")
-                else:
-                    fo = "Both" if (vg and nv) else ("Vegetarian" if vg else "Non-Vegetarian")
-                    ch = ({"dinner_attending": True, "food_preference": fo, "vegetarian_count": int(vg),
-                           "non_vegetarian_count": int(nv), "dinner_member_count": int(vg + nv)} if dn else
-                          {"dinner_attending": False, "food_preference": None, "vegetarian_count": 0,
-                           "non_vegetarian_count": 0, "dinner_member_count": 0})
-                    db.update_registration(r, ch, me["username"])
-                    st.rerun()
+
+
+def _delete_section(df, v, me, pk):
+    st.markdown("#### 🗑️ Delete a house entry")
+    st.caption("Deleting frees the flat, so the resident can register again with correct details.")
+    if "deleted_msg" in st.session_state:
+        ok(st.session_state.pop("deleted_msg"))
+    opts = v.sort_values(["block", "wing", "house_number"])
+    labels = {r["id"]: _label(r) for _, r in opts.iterrows()}
+    pick_key, conf_key = f"del_pick_{pk}", f"del_confirm_{pk}"
+    pick = st.selectbox("Select house to delete", list(labels.keys()), format_func=lambda i: labels[i],
+                        index=None, placeholder="Select a house to delete", key=pick_key)
+    if pick:
+        sel = df[df.id == pick].iloc[0].to_dict()
+        note(f"Delete <b>{labels[pick]}</b>? This cannot be undone.")
+        if st.checkbox("Yes, delete this entry", key=conf_key) and st.button("🗑️ Delete entry", key=f"del_go_{pk}"):
+            db.delete_registration(sel, me["username"])
+            st.session_state["deleted_msg"] = f"Deleted {labels[pick]}. The flat can register again."
+            for k_ in (pick_key, conf_key):
+                st.session_state.pop(k_, None)
+            st.rerun()
 
 
 def render():
@@ -152,8 +234,8 @@ def render():
              ("Stall requests", int((df.wants_stall == True).sum()))]  # noqa: E712
         for i in range(0, len(k), 2):
             c = st.columns(2)
-            for col, (l, v) in zip(c, k[i:i + 2]):
-                _kpi(col, l, v)
+            for col, (l, v_) in zip(c, k[i:i + 2]):
+                _kpi(col, l, v_)
         st.caption("Collection counts only payments you have verified.")
         if len(df):
             with st.expander("📈 Charts"):
@@ -172,8 +254,17 @@ def render():
 
     # ---------- Payments ----------
     with t2:
+        c = st.columns(2)
+        pb = c[0].selectbox("Block", ["All"] + (sorted(df.block.unique()) if len(df) else []), key="pay_block")
+        pw_opts = sorted(df[df.block == pb].wing.unique()) if (pb != "All" and len(df)) else (sorted(df.wing.unique()) if len(df) else [])
+        pw = c[1].selectbox("Wing", ["All"] + pw_opts, key=f"pay_wing_{pb}")
         choice = st.radio("Show", ["Pending Verification", "Not Paid", "Verified", "Rejected"], horizontal=True)
-        sub = df[df.payment_status == choice].sort_values("created_at")
+        sub = df[df.payment_status == choice]
+        if pb != "All":
+            sub = sub[sub.block == pb]
+        if pw != "All":
+            sub = sub[sub.wing == pw]
+        sub = sub.sort_values(["block", "wing", "house_number"])
         if sub.empty:
             note(f"No registrations with status: {choice}")
         for _, r in sub.head(50).iterrows():
@@ -183,11 +274,19 @@ def render():
 
     # ---------- Registrations ----------
     with t3:
+        c = st.columns(2)
+        fb = c[0].selectbox("Block", ["All"] + (sorted(df.block.unique()) if len(df) else []), key="reg_block")
+        fw_opts = sorted(df[df.block == fb].wing.unique()) if (fb != "All" and len(df)) else (sorted(df.wing.unique()) if len(df) else [])
+        fw = c[1].selectbox("Wing", ["All"] + fw_opts, key=f"reg_wing_{fb}")
         q = st.text_input("Search house number or name")
         c = st.columns(2)
         fp = c[0].selectbox("Payment", ["All"] + db.STATUSES)
         fd = c[1].selectbox("Dinner", ["All", "Yes", "No"])
         v = df.copy()
+        if fb != "All":
+            v = v[v.block == fb]
+        if fw != "All":
+            v = v[v.wing == fw]
         if q:
             qq = q.strip()
             v = v[v.house_number.str.contains(qq, na=False) | v.house_head_name.fillna("").str.contains(qq, case=False)]
@@ -195,35 +294,43 @@ def render():
             v = v[v.payment_status == fp]
         if fd != "All":
             v = v[v.dinner_attending == (fd == "Yes")]
-        v = v.sort_values("created_at", ascending=False)
-        show = pd.DataFrame({"Name": v.house_head_name, "Block": v.block, "Wing": v.wing, "House": v.house_number, "Payment": v.payment_status,
+        v = v.sort_values(["block", "wing", "house_number"])
+        st.caption(f"Showing {len(v)} of {len(df)} registrations"
+                   + (f" · Block {fb}" if fb != "All" else "") + (f" · Wing {fw}" if fw != "All" else ""))
+        show = pd.DataFrame({"Name": v.house_head_name, "Block": v.block, "Wing": v.wing, "House": v.house_number,
+                             "Payment": v.payment_status,
                              "Dinner": v.dinner_attending.map({True: "Yes", False: "No"}), "Food": v.food_preference,
                              "Members": v.dinner_member_count})
         st.dataframe(show, use_container_width=True, hide_index=True)
-        _export(df.drop(columns=["id"], errors="ignore"), "dra_urbania_registrations")
+        _export(v.drop(columns=["id"], errors="ignore"), "dra_urbania_registrations")
 
-        if can_edit and len(df):
-            st.markdown("#### 🗑️ Delete a house entry")
-            st.caption("Deleting frees the flat, so the resident can register again with correct details.")
-            if "deleted_msg" in st.session_state:
-                ok(st.session_state.pop("deleted_msg"))
-            opts = df.sort_values(["block", "wing", "house_number"])
-            labels = {r["id"]: f"{r['block']}-{r['wing']}-{r['house_number']} · {r.get('house_head_name') or 'no name'} · {r['registration_number']}"
-                      for _, r in opts.iterrows()}
-            pick = st.selectbox("Select house", list(labels.keys()), format_func=lambda i: labels[i], index=None,
-                                placeholder="Select a house to delete", key="del_pick")
-            if pick:
-                sel = df[df.id == pick].iloc[0].to_dict()
-                note(f"Delete <b>{labels[pick]}</b>? This cannot be undone.")
-                if st.checkbox("Yes, delete this entry", key="del_confirm") and st.button("🗑️ Delete entry", key="del_go"):
-                    db.delete_registration(sel, me["username"])
-                    st.session_state["deleted_msg"] = f"Deleted {labels[pick]}. The flat can register again."
-                    for k_ in ("del_pick", "del_confirm"):
-                        st.session_state.pop(k_, None)
-                    st.rerun()
+        if can_edit:
+            if v.empty:
+                note("No entries match the filters, so there is nothing to modify or delete.")
+            else:
+                pk = f"{fb}_{fw}_{fp}_{fd}_{q}"
+                _modify_section(df, v, apts, me, pk)
+                _delete_section(df, v, me, pk)
 
     # ---------- Reports ----------
     with t4:
+        st.markdown("#### 🧱 Block-wise status")
+        tot = apts.groupby(["block", "wing"]).size().reset_index(name="flats")
+        if len(df):
+            g = df.groupby(["block", "wing"]).agg(
+                registered=("id", "count"),
+                verified=("payment_status", lambda s: int((s == "Verified").sum())),
+                pending=("payment_status", lambda s: int((s == "Pending Verification").sum())),
+                plates=("dinner_member_count", "sum")).reset_index()
+            bwv = tot.merge(g, how="left", on=["block", "wing"]).fillna(0)
+        else:
+            bwv = tot.assign(registered=0, verified=0, pending=0, plates=0)
+        bwv["yet_to_register"] = bwv["flats"] - bwv["registered"]
+        for c_ in ("registered", "verified", "pending", "plates", "yet_to_register"):
+            bwv[c_] = bwv[c_].astype(int)
+        st.dataframe(bwv, use_container_width=True, hide_index=True)
+        _export(bwv, "blockwise_status")
+
         st.markdown("#### 🍽️ Dinner summary")
         if len(din):
             bw = din.groupby(["block", "wing"]).agg(families=("id", "count"), members=("dinner_member_count", "sum"),
