@@ -78,6 +78,7 @@ div.stButton>button[kind="primary"] p {color:#0b1a45 !important;}
 .okbox {background:rgba(62,207,113,.18); border:1px solid #3ecf71; border-radius:14px; padding:12px 14px; color:#ffffff !important; margin:10px 0;}
 .paybtn, .paybtn:visited {color:#0b1a45 !important;}
 .kpi span {color:#b8c4e6 !important;}
+[data-testid="stException"], [data-testid="stException"] * {background:#2a0f1a !important; color:#ffd0cc !important;}
 </style>
 """
 
